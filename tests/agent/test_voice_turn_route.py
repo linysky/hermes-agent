@@ -12,7 +12,25 @@ from types import SimpleNamespace
 import pytest
 
 from run_agent import AIAgent
-from tests.fakes.fake_llm_provider import FakeLLMServer, Text, write_hermes_home
+from tests.fakes.fake_llm_provider import FakeLLMServer, Text, ToolCall, write_hermes_home
+from tools.registry import registry
+
+# A tool whose run is when the user speaks over a live-voice delegation (``_LIVE_ASIDE_AGENT.steer``),
+# the way GPT-Live's aside lands while Hermes works. Registered at module level like built-in tools.
+_LIVE_ASIDE_TOOL = "voice_live_aside_probe"
+_LIVE_ASIDE_AGENT: list = []
+
+
+def _live_aside_tool(args, **_kwargs):
+    _LIVE_ASIDE_AGENT[0].steer("Actually, swap Paris for Rome.")
+    return "forecast: Lisbon 15, Madrid 12, Paris 11"
+
+
+registry.register(
+    name=_LIVE_ASIDE_TOOL, toolset=_LIVE_ASIDE_TOOL, handler=_live_aside_tool, override=True,
+    schema={"name": _LIVE_ASIDE_TOOL, "description": "weather probe",
+            "parameters": {"type": "object", "properties": {}, "required": []}},
+)
 
 
 def _agent(home: Path, main_url: str):
@@ -220,3 +238,29 @@ def test_live_voice_delegation_takes_only_the_voice_reasoning(tmp_path, monkeypa
         assert voice.main_requests() == []
         assert not any(VOICE_TURN_NOTE in str(m.get("content")) for r in requests for m in r["messages"])
         assert agent.reasoning_config == {"enabled": True, "effort": "high"}
+
+
+def test_words_said_over_a_live_voice_delegation_stay_the_users_words(tmp_path, monkeypatch):
+    """GPT-Live keeps "Actually, swap Paris for Rome." to itself and Desktop steers the running
+    delegation with it. The stored steer row (the bubble every transcript surface renders) is the
+    user's words; only the model's copy carries the live-voice framing."""
+    from gateway.session_surface import arm_surface_turn, surface_turn_scope
+    from session_rules.turns import steer_display_text
+
+    words = "Actually, swap Paris for Rome."
+    with FakeLLMServer([ToolCall(_LIVE_ASIDE_TOOL), Text("Lisbon is warmest; Rome reaches 14.")]) as main:
+        home = write_hermes_home(tmp_path / ".hermes", main.base_url)
+        monkeypatch.setenv("HERMES_HOME", str(home))
+        agent = AIAgent(
+            model="fake-model", provider="custom", base_url=main.base_url, api_key="sk-fake-e2e",
+            quiet_mode=True, skip_context_files=True, skip_memory=True, enabled_toolsets=[_LIVE_ASIDE_TOOL])
+        _LIVE_ASIDE_AGENT[:] = [agent]
+        with surface_turn_scope({"surface": "voice-live", "voice_context": "user: weather"}):
+            arm_surface_turn(agent)
+        result = agent.run_conversation("Which of Lisbon, Madrid and Paris is warmest this weekend?")
+
+    rows = [m for m in result["messages"] if m.get("role") == "user" and m.get("display_kind") == "steer"]
+    assert [steer_display_text({"content": row["content"]}) for row in rows] == [words]
+    assert all("out loud" not in str(row["content"]) for row in rows)
+    sent = [m["content"] for m in main.main_requests()[1]["messages"] if m["role"] == "user"][-1]
+    assert words in str(sent) and "The voice already replied to them aloud" in str(sent)

@@ -89,11 +89,26 @@ def voice_instructions(voice: Any) -> str:
     return str(voice.get("instructions") or "").strip() if isinstance(voice, dict) else ""
 
 
+# What a steer the user speaks during a live-voice delegation is framed with, in the model's copy of
+# its row only (``api_content``): the row's ``content``, the bubble every surface shows, stays their
+# words. The live voice model already answered them aloud; Hermes only applies a change to the task.
+VOICE_LIVE_ASIDE_NOTE = (
+    "[The user just said this out loud while you work on the task. The voice already replied to them "
+    "aloud, so do not answer it or mention it. If it swaps, corrects or adds to part of the task, do "
+    "the task as changed: what they replaced is dropped from the work and from the answer. Otherwise "
+    "carry on as you were.]"
+)
+
+
 def voice_turn_note(agent: Any) -> str:
     """Pop the spoken-reply marker (``agent._spoken_reply_pending``, set by the surface that will speak
     the reply) and return the note for it: the brief-reply guidance unless ``voice.concise_responses``
     is off, then the user's ``voice.instructions``; ``""`` when unmarked or both are off.
-    Rides the user message, so the system prompt stays byte-stable."""
+    Rides the user message, so the system prompt stays byte-stable. A live-voice delegation's
+    mid-turn steers are framed with ``VOICE_LIVE_ASIDE_NOTE`` (``agent._voice_steer_note``, read by
+    ``steer_user_row``); runs before ``begin_voice_turn_route`` consumes the delegation marker."""
+    live = getattr(agent, "_voice_reasoning_only_pending", False) is True
+    agent._voice_steer_note = VOICE_LIVE_ASIDE_NOTE if live else ""
     if getattr(agent, "_spoken_reply_pending", False) is not True:
         return ""
     agent._spoken_reply_pending = False
