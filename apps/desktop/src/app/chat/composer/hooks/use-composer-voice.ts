@@ -22,7 +22,13 @@ import {
   type LiveEngineMode
 } from '@/lib/voice-live'
 import { engineShortName } from '@/lib/voice-live-copy'
-import { isVoiceAsideNote, voiceAsideNote, type VoiceToolActivity, type VoiceTurnProgress } from '@/lib/voice-progress'
+import {
+  isVoiceAsideNote,
+  voiceAsideNote,
+  voiceLiveAsideNote,
+  type VoiceToolActivity,
+  type VoiceTurnProgress
+} from '@/lib/voice-progress'
 import { clearWakeIndicator, syncWakeIndicatorWithVoice } from '@/lib/wake-indicator'
 import { $voiceConversationStartRequest, isFreshDraftScope, takeVoiceConversationStart } from '@/store/composer'
 import { resetBrowseState } from '@/store/composer-input-history'
@@ -419,6 +425,7 @@ export function useComposerVoice({
     consumePendingResponse,
     enabled: voiceConversationActive && activeLiveMode !== null,
     mode: activeLiveMode ?? 'gpt-live',
+    onAside: onSteerHidden ? text => onSteerHidden(voiceLiveAsideNote(text)) : undefined,
     onAuthFallback: noteAuthFallback,
     onFatalError: () => setVoiceConversationActive(false),
     onInterrupt,
